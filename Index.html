@@ -1,0 +1,451 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>SHABANS GAME</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #333;
+    font-family: Arial, sans-serif;
+    touch-action: none;
+}
+
+#game {
+    display: block;
+    width: 100vw;
+    height: 100dvh;
+}
+
+#hud {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    justify-content: space-between;
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+    text-shadow: 2px 2px 4px black;
+    z-index: 5;
+    pointer-events: none;
+}
+
+#controls {
+    position: fixed;
+    bottom: 25px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 25px;
+    z-index: 6;
+}
+
+.control {
+    width: 85px;
+    height: 85px;
+    border-radius: 50%;
+    border: 3px solid white;
+    background: rgba(0,0,0,0.55);
+    color: white;
+    font-size: 35px;
+    font-weight: bold;
+    touch-action: none;
+}
+
+#overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.8);
+    color: white;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    z-index: 10;
+    text-align: center;
+    padding: 20px;
+}
+
+#overlay h1 {
+    color: gold;
+    font-size: 38px;
+    margin-bottom: 15px;
+}
+
+#overlay p {
+    font-size: 18px;
+    margin: 8px;
+}
+
+#start {
+    margin-top: 25px;
+    padding: 15px 40px;
+    font-size: 22px;
+    font-weight: bold;
+    border: none;
+    border-radius: 12px;
+    background: gold;
+    color: black;
+}
+
+.hidden {
+    display: none !important;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="hud">
+    <div>SCORE: <span id="score">0</span></div>
+    <div>🪙 <span id="coins">0</span></div>
+    <div>BEST: <span id="best">0</span></div>
+</div>
+
+<div id="controls">
+    <button class="control" id="left">◀</button>
+    <button class="control" id="right">▶</button>
+</div>
+
+<div id="overlay">
+    <h1>SHABANS GAME</h1>
+    <p>Collect coins and avoid traffic!</p>
+    <p>Use the left and right buttons to drive.</p>
+    <button id="start">START GAME</button>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let W, H, roadWidth, laneWidth;
+let player, traffic, coinList;
+let score = 0;
+let coins = 0;
+let best = Number(localStorage.getItem("shabansBest") || 0);
+let speed = 6;
+let roadLines = 0;
+let playing = false;
+let lastTime = 0;
+let spawnTimer = 0;
+let coinTimer = 0;
+let moveLeft = false;
+let moveRight = false;
+
+document.getElementById("best").textContent = best;
+
+function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    roadWidth = W;
+    laneWidth = roadWidth / 3;
+
+    if (player) {
+        player.y = H * 0.76;
+        player.x = Math.max(0, Math.min(W - player.w, player.x));
+    }
+}
+
+window.addEventListener("resize", resize);
+resize();
+
+function makeCar(x, y, color, width, height) {
+    return {x, y, w: width, h: height, color};
+}
+
+function resetGame() {
+    score = 0;
+    coins = 0;
+    speed = 6;
+    roadLines = 0;
+    spawnTimer = 0;
+    coinTimer = 0;
+    traffic = [];
+    coinList = [];
+
+    player = makeCar(
+        W / 2 - 23,
+        H * 0.76,
+        "#078bff",
+        46,
+        88
+    );
+
+    updateHUD();
+}
+
+function updateHUD() {
+    document.getElementById("score").textContent = score;
+    document.getElementById("coins").textContent = coins;
+    document.getElementById("best").textContent = best;
+}
+
+function roundedRect(x, y, w, h, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+}
+
+function drawCar(car) {
+    const x = car.x;
+    const y = car.y;
+    const w = car.w;
+    const h = car.h;
+
+    // Wheels
+    roundedRect(x - 4, y + 15, 8, 22, 3, "#080808");
+    roundedRect(x + w - 4, y + 15, 8, 22, 3, "#080808");
+    roundedRect(x - 4, y + h - 36, 8, 22, 3, "#080808");
+    roundedRect(x + w - 4, y + h - 36, 8, 22, 3, "#080808");
+
+    // Car body
+    roundedRect(x, y, w, h, 13, car.color);
+    roundedRect(x + 5, y + 5, w - 10, 24, 8, car.color);
+
+    // Windows
+    roundedRect(x + 7, y + 27, w - 14, 22, 6, "#101d2c");
+    roundedRect(x + 6, y + 47, w - 12, 25, 7, "#182a3b");
+    roundedRect(x + 8, y + 70, w - 16, 10, 4, "#101d2c");
+
+    // Headlights
+    roundedRect(x + 5, y + 2, 10, 6, 2, "#fff6ad");
+    roundedRect(x + w - 15, y + 2, 10, 6, 2, "#fff6ad");
+
+    // Rear lights
+    roundedRect(x + 5, y + h - 6, 10, 5, 2, "#ff1717");
+    roundedRect(x + w - 15, y + h - 6, 10, 5, 2, "#ff1717");
+}
+
+function drawRoad() {
+    ctx.fillStyle = "#414141";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = "#eeeeee";
+    ctx.fillRect(3, 0, 5, H);
+    ctx.fillRect(W - 8, 0, 5, H);
+
+    ctx.fillStyle = "#ffffff";
+
+    for (let lane = 1; lane < 3; lane++) {
+        const x = lane * laneWidth;
+
+        for (let y = -80 + roadLines; y < H; y += 120) {
+            ctx.fillRect(x - 3, y, 6, 65);
+        }
+    }
+
+    roadLines += speed * 0.65;
+    if (roadLines >= 120) roadLines = 0;
+}
+
+function drawCoin(c) {
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 12, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffcc00";
+    ctx.fill();
+
+    ctx.strokeStyle = "#fff19a";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = "#a86b00";
+    ctx.font = "bold 14px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText("$", c.x, c.y + 5);
+}
+
+function spawnTraffic() {
+    const lane = Math.floor(Math.random() * 3);
+    const carWidth = 46;
+    const x = lane * laneWidth + laneWidth / 2 - carWidth / 2;
+
+    const colors = [
+        "#f21d32",
+        "#eeeeee",
+        "#ff8c00",
+        "#a020f0",
+        "#00c878"
+    ];
+
+    traffic.push(makeCar(
+        x,
+        -110,
+        colors[Math.floor(Math.random() * colors.length)],
+        carWidth,
+        88
+    ));
+}
+
+function spawnCoin() {
+    const lane = Math.floor(Math.random() * 3);
+
+    coinList.push({
+        x: lane * laneWidth + laneWidth / 2,
+        y: -30
+    });
+}
+
+function collision(a, b) {
+    return (
+        a.x + 8 < b.x + b.w - 7 &&
+        a.x + a.w - 8 > b.x + 7 &&
+        a.y + 10 < b.y + b.h - 8 &&
+        a.y + a.h - 10 > b.y + 8
+    );
+}
+
+function endGame() {
+    playing = false;
+
+    if (score > best) {
+        best = score;
+        localStorage.setItem("shabansBest", best);
+    }
+
+    updateHUD();
+
+    document.querySelector("#overlay h1").textContent = "GAME OVER";
+    document.querySelector("#overlay p").textContent =
+        "Your score: " + score + " | Coins: " + coins;
+    document.getElementById("start").textContent = "PLAY AGAIN";
+    document.getElementById("overlay").classList.remove("hidden");
+}
+
+function update(dt) {
+    if (!playing) return;
+
+    const frame = Math.min(dt / 16.67, 2);
+
+    // Moderate speed with gentle increase
+    speed = Math.min(6 + score * 0.006, 9);
+
+    const playerSpeed = 6.5 * frame;
+
+    if (moveLeft) player.x -= playerSpeed;
+    if (moveRight) player.x += playerSpeed;
+
+    player.x = Math.max(12, Math.min(W - player.w - 12, player.x));
+
+    spawnTimer += dt;
+    coinTimer += dt;
+
+    if (spawnTimer > 1050) {
+        spawnTraffic();
+        spawnTimer = 0;
+    }
+
+    if (coinTimer > 1500) {
+        spawnCoin();
+        coinTimer = 0;
+    }
+
+    traffic.forEach(car => {
+        car.y += (speed + 1) * 0.72 * frame;
+
+        if (collision(player, car)) {
+            endGame();
+        }
+    });
+
+    traffic = traffic.filter(car => car.y < H + 120);
+
+    coinList.forEach(c => {
+        c.y += speed * 0.65 * frame;
+
+        const dx = c.x - (player.x + player.w / 2);
+        const dy = c.y - (player.y + player.h / 2);
+
+        if (Math.sqrt(dx * dx + dy * dy) < 38) {
+            c.collected = true;
+            coins++;
+            score += 10;
+            updateHUD();
+        }
+    });
+
+    coinList = coinList.filter(c => c.y < H + 40 && !c.collected);
+
+    score += Math.floor(frame);
+    updateHUD();
+}
+
+function draw() {
+    drawRoad();
+    traffic.forEach(drawCar);
+    coinList.forEach(drawCoin);
+    if (player) drawCar(player);
+}
+
+function loop(time) {
+    const dt = lastTime ? Math.min(time - lastTime, 50) : 16.67;
+    lastTime = time;
+
+    update(dt);
+    draw();
+
+    requestAnimationFrame(loop);
+}
+
+document.getElementById("start").addEventListener("click", () => {
+    resetGame();
+    playing = true;
+    document.getElementById("overlay").classList.add("hidden");
+});
+
+function holdButton(button, direction) {
+    button.addEventListener("pointerdown", e => {
+        e.preventDefault();
+        if (direction === "left") moveLeft = true;
+        else moveRight = true;
+    });
+
+    button.addEventListener("pointerup", () => {
+        moveLeft = false;
+        moveRight = false;
+    });
+
+    button.addEventListener("pointerleave", () => {
+        moveLeft = false;
+        moveRight = false;
+    });
+
+    button.addEventListener("pointercancel", () => {
+        moveLeft = false;
+        moveRight = false;
+    });
+}
+
+holdButton(document.getElementById("left"), "left");
+holdButton(document.getElementById("right"), "right");
+
+resetGame();
+requestAnimationFrame(loop);
+</script>
+
+</body>
+</html>
